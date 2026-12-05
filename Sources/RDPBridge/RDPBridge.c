@@ -15,7 +15,11 @@
 #include <winpr/synch.h>
 #include <winpr/wlog.h>
 #include <winpr/clipboard.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include <limits.h>
+#include <stdio.h>
+#include <unistd.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -66,8 +70,20 @@ struct MRSession {
     uint32_t width, height, stride;
     char *fingerprint;
 };
-static pthread_once_t logging_once = PTHREAD_ONCE_INIT;
-static void quiet_logging(void) { WLog_SetLogLevel(WLog_GetRoot(), WLOG_OFF); }
+static pthread_once_t runtime_once = PTHREAD_ONCE_INIT;
+static void initialize_runtime(void) {
+    CFURLRef frameworks = CFBundleCopyPrivateFrameworksURL(CFBundleGetMainBundle());
+    if (frameworks) {
+        char directory[PATH_MAX], provider[PATH_MAX];
+        if (CFURLGetFileSystemRepresentation(frameworks, true, (UInt8 *)directory, sizeof(directory))) {
+            int length = snprintf(provider, sizeof(provider), "%s/legacy.dylib", directory);
+            if (length > 0 && (size_t)length < sizeof(provider) && access(provider, R_OK) == 0)
+                setenv("OPENSSL_MODULES", directory, 1);
+        }
+        CFRelease(frameworks);
+    }
+    WLog_SetLogLevel(WLog_GetRoot(), WLOG_OFF);
+}
 
 static MRSession *owner(rdpContext *context) { return ((MRContext *)context)->owner; }
 static void state(MRSession *s, int value, uint32_t error) {
@@ -438,7 +454,7 @@ MRSession *mr_session_new(const MRConfiguration *config, MRCallbacks callbacks, 
     if (!config || !config->host || !config->port || config->width < 200 || config->height < 200
         || config->width > 8192 || config->height > 8192 || config->width % 2
         || config->desktop_scale < 100 || config->desktop_scale > 500) return NULL;
-    pthread_once(&logging_once, quiet_logging);
+    pthread_once(&runtime_once, initialize_runtime);
     MRSession *s = calloc(1, sizeof(MRSession));
     if (!s) return NULL;
     pthread_mutex_init(&s->input_lock, NULL); pthread_mutex_init(&s->frame_lock, NULL);

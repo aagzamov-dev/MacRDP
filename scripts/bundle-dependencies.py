@@ -41,6 +41,15 @@ while queue:
             destination.chmod(0o755)
             subprocess.run(['install_name_tool', '-id', '@rpath/' + name, str(destination)], check=True)
             queue.append((source, destination))
+            # OpenSSL loads the NTLM provider at runtime, so otool does not list it.
+            if name.startswith('libcrypto.'):
+                provider = source.parent / 'ossl-modules' / 'legacy.dylib'
+                if not provider.is_file():
+                    raise RuntimeError(f'Missing OpenSSL legacy provider: {provider}')
+                bundled_provider = frameworks / provider.name
+                shutil.copy2(provider, bundled_provider)
+                copied[provider.name] = provider
+                queue.append((provider, bundled_provider))
             if 'Cellar' in source.parts:
                 index = source.parts.index('Cellar')
                 keg = pathlib.Path(*source.parts[:index + 3])
